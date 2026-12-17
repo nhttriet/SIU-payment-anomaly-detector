@@ -1,0 +1,17 @@
+{
+  "id": "trietnguyen1/payment-bench-neurips-baf",
+  "title": "Payment Bench NeurIPS BAF",
+  "code_file": "payment-bench-neurips-baf.ipynb",
+  "language": "python",
+  "kernel_type": "notebook",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "dataset_sources": [
+    "sgpjesus/bank-account-fraud-dataset-neurips-2022"
+  ],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}

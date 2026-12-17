@@ -1,9 +1,11 @@
+import Dashboard from "./components/Dashboard";
+
 function App() {
   return (
-    <div>
-      <h1>Payment Anomaly Detector</h1>
-      <p>Dashboard theo README - React + D3.js</p>
-    </div>
+    <main>
+      <h1>Payment Anomaly Detector — STR Compliance Dashboard</h1>
+      <Dashboard />
+    </main>
   );
 }
 

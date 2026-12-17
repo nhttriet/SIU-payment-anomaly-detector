@@ -1,0 +1,56 @@
+Bạn là một AI Research Engineer chuyên về Fraud / Anomaly Detection trong tài chính - thanh toán. Tôi đang làm nghiên cứu để chọn ra **bộ dữ liệu** và **kiến trúc mô hình tốt nhất** viết bài báo khoa học và luận văn Thạc sĩ: "Nghiên cứu mô hình học sâu kết hợp nhằm nâng cao hiệu quả phát hiện bất thường trong giao dịch thanh toán trực tuyến".
+
+Hiện tại tôi **chưa chốt cứng** một bộ dữ liệu hay một mô hình duy nhất. Hãy giúp tôi dùng **Kaggle API (`kaggle` CLI)** để thiết kế và chạy tự động một **Benchmark Matrix (Ma trận thực nghiệm mở)** trên Kaggle GPU nhằm so sánh khách quan nhiều bộ dữ liệu và nhiều phương pháp khác nhau, từ đó đề xuất cấu hình tối ưu nhất cho bài báo.
+
+---
+
+### 1. Không gian thực nghiệm (Cần thiết kế dạng module, dễ bật/tắt)
+
+**A. Các bộ dữ liệu ứng viên (ưu tiên lấy trực tiếp trên Kaggle, dùng `Temporal Split 70/30` hoặc giữ đúng thứ tự thời gian nếu có timestamp):**
+1. **IEEE-CIS Fraud Detection** (`ieee-fraud-detection`) — Giao dịch trực tuyến thực tế kèm thông tin thiết bị/định danh (tabular + entity).
+2. **PaySim** (`ealaxi/paysim1`) — Mô phỏng giao dịch Mobile Money quy mô lớn (rất phổ biến trong các paper tài chính).
+3. **Credit Card Fraud Detection** (`mlg-ulb/creditcardfraud`) — Dữ liệu thẻ tín dụng kinh điển, mất cân bằng rất cao (benchmark bắt buộc trong nhiều paper).
+*(Gợi ý: Nếu có dataset khác trên Kaggle phù hợp hơn cho AML / giao dịch ngân hàng, ví dụ IBM Transactions for AML, bạn có thể kiểm tra dung lượng/khả năng tải qua API và đề xuất thêm, hoặc chạy 2–3 dataset khả thi nhất trước.)*
+
+**B. Các phương pháp / mô hình cần đối sánh trên cùng một pipeline tiền xử lý chuẩn hóa:**
+- **Nhóm 1 — Baseline & Học máy truyền thống (1 tầng):**
+  - Rule-based baseline (ngưỡng đơn giản trên tần suất/số tiền)
+  - Logistic Regression, Decision Tree, Random Forest, XGBoost, LightGBM / CatBoost (nếu có sẵn)
+- **Nhóm 2 — Học không giám sát (làm ứng viên Tầng 1 lọc nhanh):**
+  - Isolation Forest (`IF`), Local Outlier Factor (`LOF`), hoặc Deep Autoencoder (`AE`)
+- **Nhóm 3 — Học sâu (1 tầng):**
+  - `LSTM` (nếu dữ liệu có chuỗi thời gian/ID để tạo window), `TabNet` (`pytorch-tabnet`), hoặc `MLP`
+- **Nhóm 4 — Kiến trúc học sâu kết hợp 2 tầng (Hybrid Two-Tier Cascade):**
+  - Ghép ứng viên Tầng 1 tốt nhất (lọc nhanh, ưu tiên `Recall`) với từng ứng viên Tầng 2 (`XGBoost`/`CatBoost`, `LSTM`, `TabNet`) để đo xem việc ghép 2 tầng có thực sự cải thiện **độ chính xác vs độ trễ (`ms/req`)** so với chạy 1 tầng hay không.
+
+---
+
+### 2. Yêu cầu quy trình tự động (Chạy từng bước bằng terminal)
+
+1. **Kiểm tra Kaggle API & môi trường:**
+   - Kiểm tra `~/.kaggle/kaggle.json` và chạy `kaggle competitions list` / `kaggle datasets list` để xác nhận API hoạt động.
+   - Kiểm tra quyền truy cập từng dataset ứng viên (nhắc tôi nếu dataset nào cần bấm Accept Rules trên web Kaggle).
+
+2. **Xây dựng pipeline Benchmark dạng module (`kaggle_benchmark/`):**
+   - Tạo script/notebook tách riêng:
+     - `data_loader.py`: Tự động chuẩn hóa từng bộ dữ liệu về format chung (features số + phân loại, nhãn nhị phân `is_fraud`, timestamp nếu có), chống rò rỉ dữ liệu (`Data Leakage`).
+     - `run_benchmark.py` (hoặc notebook): Chạy lần lượt các nhóm mô hình trên từng dataset trên **Kaggle GPU** (`enable_gpu: true`, `enable_internet: true`).
+     - Xử lý mất cân bằng dữ liệu chỉ trên tập Train (ví dụ `class_weight`/`scale_pos_weight` hoặc `SMOTE`), giữ nguyên phân phối gốc trên tập Test.
+   - **Các chỉ số bắt buộc thu thập cho mọi cặp `(Dataset, Model)`:**
+     - `Accuracy`, `Precision`, `Recall`, `F1-Score`, `AUC-ROC`, `PR-AUC` (rất quan trọng với dữ liệu mất cân bằng), `FPR`
+     - `Train time (s)` và `Inference latency (ms/request)`
+     - Với **kiến trúc 2 tầng**: ghi thêm tỷ lệ traffic bị lọc bỏ ở Tầng 1 (`% filtered`) và `Recall` của riêng Tầng 1.
+
+3. **Đẩy lên Kaggle, giám sát & kéo kết quả về:**
+   - Chạy `kaggle kernels push -p kaggle_benchmark/` (có thể tách 1 kernel riêng cho mỗi dataset để tránh timeout và dễ theo dõi song song).
+   - Tự động kiểm tra trạng thái bằng `kaggle kernels status`, nếu có lỗi thì đọc log, sửa và push lại.
+   - Kéo toàn bộ file CSV kết quả về thư mục `results/benchmark/` trên máy.
+
+4. **Phân tích & Đề xuất cho bài báo khoa học:**
+   - Tổng hợp thành một bảng so sánh tổng hợp (Markdown) trong `results/benchmark/BENCHMARK_REPORT.md`.
+   - Đánh giá và trả lời thẳng 3 câu hỏi giúp tôi chốt bài báo:
+     1. **Nên chọn bộ dữ liệu nào** làm dữ liệu chính (và bộ nào làm dữ liệu kiểm chứng mở rộng) để bài báo có tính thuyết phục cao?
+     2. **Nên chốt kiến trúc / mô hình nào** (dựa trên sự cân bằng giữa `F1-Score`, `PR-AUC`, `AUC-ROC`, `Recall`, `FPR`, độ trễ `ms/req` và tính giải thích)?
+     3. Với số liệu thực tế thu được, **điểm mới (Novelty)** mạnh nhất để nhấn mạnh trong bài báo là gì?
+
+Bắt đầu từ Bước 1 (kiểm tra Kaggle API và quyền truy cập các bộ dữ liệu trên máy) ngay bây giờ.
