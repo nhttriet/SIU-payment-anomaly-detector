@@ -1,169 +1,203 @@
 # payment-anomaly-detector
 
-## Ứng dụng mô hình học máy để phát hiện bất thường trong hệ thống thanh toán trực tuyến
+## Nghiên cứu mô hình học sâu kết hợp nhằm nâng cao hiệu quả phát hiện bất thường trong giao dịch thanh toán trực tuyến
 
 ---
 
-## 1. Bối cảnh và Phạm vi bài toán (Đa kịch bản bất thường)
+## 1. Bối cảnh và Phạm vi bài toán
 
-Thanh toán điện tử tại Việt Nam đang tăng trưởng nhanh trên nền hạ tầng chuyển mạch liên ngân hàng. Năm 2024, hệ thống NAPAS xử lý 9,56 tỷ giao dịch với tổng giá trị 61 triệu tỷ đồng; sang năm 2025, số lượng giao dịch tiếp tục tăng 23,7% và giá trị tăng 8,7% so với năm 2024, đạt bình quân hơn 32 triệu giao dịch mỗi ngày. Đi kèm với quy mô giao dịch trực tuyến tức thời là sự gia tăng của các rủi ro gian lận và lạm dụng hạ tầng thanh toán (riêng năm 2025, NAPAS đã gửi hơn 3,4 triệu lượt cảnh báo giao dịch đáng ngờ tới khách hàng và triển khai công cụ cảnh báo tới 47 ngân hàng).
+Thanh toán điện tử tại Việt Nam đang tăng trưởng nhanh trên nền hạ tầng chuyển mạch liên ngân hàng. Năm 2024, hệ thống NAPAS xử lý **9,56 tỷ giao dịch** với tổng giá trị **61 triệu tỷ đồng**; sang năm 2025, số lượng giao dịch tiếp tục tăng **23,7%** và giá trị tăng **8,7%** so với năm 2024, đạt bình quân hơn **32 triệu giao dịch mỗi ngày**. Riêng năm 2025, NAPAS đã gửi hơn **3,4 triệu lượt cảnh báo** giao dịch đáng ngờ tới khách hàng và triển khai công cụ cảnh báo tới **47 ngân hàng**.
 
-Trong thực tế vận hành, hệ thống thanh toán trực tuyến không chỉ đối mặt với một hình thức vi phạm đơn lẻ mà phải xử lý **đa kịch bản bất thường (Multi-Scenario Anomalies)** kết hợp giữa **hành vi truy cập kỹ thuật (thiết bị, hệ điều hành, trình duyệt, địa chỉ IP/Proxy)** và **hành vi dòng tiền (số tiền, tần suất, cấu trúc tài khoản gửi/nhận)**:
+Nhiều giao dịch bất thường có giá trị không lớn, hợp lệ về hình thức và chỉ bộc lộ dấu hiệu khi đặt trong chuỗi hành vi theo thời gian của cùng một chủ thể. Hệ thống phát hiện và giải thích **3 nhóm hành vi bất thường (Sub-tags)** phục vụ tuân thủ pháp lý:
 
 ```text
-Kịch bản 1 - Chiếm đoạt tài khoản (Account Takeover - ATO):
-  Kẻ gian đăng nhập từ thiết bị lạ và địa chỉ IP/Proxy mới rồi chuyển tiền
-  giá trị lớn ngay lập tức với khoảng cách thao tác rất ngắn.
+Tag 1 - Lạm dụng truy cập tự động (Bot / Frequency Anomaly):
+  Tần suất và nhịp độ giao dịch mang tính máy móc, khoảng cách giữa các yêu cầu cực ngắn.
 
-Kịch bản 2 - Dò mật khẩu & Lạm dụng truy cập tự động (Credential Stuffing / Bot):
-  Sử dụng kịch bản tự động gọi liên tục vào hệ thống từ một hoặc nhiều IP/thiết bị
-  để dò quét xác thực hoặc thu thập lịch sử giao dịch với nhịp độ máy móc.
+Tag 2 - Chiếm đoạt tài khoản (Account Takeover - ATO):
+  Giao dịch từ thiết bị, hệ điều hành/trình duyệt hoặc môi trường mạng/Proxy lạ so với lịch sử.
 
-Kịch bản 3 - Chia nhỏ giao dịch né ngưỡng (Structuring / Smurfing):
-  Chia khoản tiền lớn thành nhiều giao dịch nhỏ nằm sát dưới ngưỡng cảnh báo
-  nhằm vô hiệu hóa các bộ lọc giám sát theo mệnh giá.
-
-Kịch bản 4 - Tài khoản chân rơm & Tiền vào ra ngay (Money Mule / Pass-Through):
-  Tài khoản trung gian nhận tiền liên tục từ nhiều nguồn khác nhau rồi chuyển tiếp
-  gần như tức thời để che giấu nguồn gốc dòng tiền.
-
-Kịch bản 5 - Lợi dụng hạ tầng thanh toán cho cờ bạc trực tuyến:
-  Nhà cái thu mua tài khoản "chân rơm" nhận hàng trăm khoản cược nhỏ (1k–10k)
-  và dùng token tự động truy vấn lịch sử mã giao dịch để tính kết quả chẵn/lẻ.
+Tag 3 - Dòng tiền đáng ngờ (Suspicious Flow / AML - STR):
+  Số tiền lớn bất thường so với trung bình cá nhân hoặc biến động đột biến.
 ```
 
 ---
 
 ## 2. Vấn đề của hệ thống giám sát truyền thống
 
-Các hệ thống giám sát truyền thống dựa trên **quy tắc cứng (Rule-based)** không đáp ứng được bài toán trên vì bốn nguyên nhân:
-
-- **Kẻ tấn công thay đổi phương thức liên tục để né ngưỡng:** Các biến thể chia nhỏ số tiền hoặc điều chỉnh nhịp truy vấn nằm ngay dưới ngưỡng tĩnh (`T1, T2, T3`) sẽ bị bỏ lọt hoàn toàn.
-- **Giao dịch hợp lệ về mặt hình thức:** Phiên xác thực bị đánh cắp hoặc các khoản tiền chia nhỏ vẫn hợp lệ ở tầng bảo mật cơ bản nếu không xét chuỗi hành vi theo thời gian và độ ổn định thiết bị/IP.
-- **Tỷ lệ cảnh báo nhầm rất cao (High False Positive Rate):** Khi hạ ngưỡng quy tắc cứng để tăng độ phủ, hệ thống chặn nhầm hàng loạt giao dịch hợp lệ của khách hàng thật (thực nghiệm cho thấy Rule-based có tỷ lệ cảnh báo nhầm lên tới 51,81%).
-- **Phản ứng chậm trễ:** Quy tắc phải cập nhật thủ công nên thời điểm phát hiện thường quá muộn so với thời điểm hành vi bất thường bắt đầu.
+* **Né ngưỡng:** Chia nhỏ số tiền hoặc điều chỉnh nhịp truy vấn ngay dưới ngưỡng tĩnh sẽ bị bỏ lọt.
+* **Hợp lệ về hình thức:** Phiên bị đánh cắp hoặc tiền chia nhỏ vẫn qua được tầng bảo mật cơ bản nếu không xét chuỗi hành vi.
+* **Cảnh báo nhầm cao:** Hạ ngưỡng để tăng độ phủ khiến chặn nhầm hàng loạt khách hàng thật. Trên tập Test IEEE-CIS, Rule-Based đạt Recall 84,6% nhưng tỷ lệ cảnh báo nhầm lên tới **73,05%**.
+* **Phản ứng chậm:** Quy tắc cập nhật thủ công nên phát hiện thường quá muộn.
 
 ---
 
 ## 3. Mục tiêu
 
-Xây dựng hệ thống tự động phát hiện và phân loại bất thường trong thanh toán trực tuyến dựa trên **kiến trúc học máy hai tầng (Isolation Forest + LSTM/Boosting)** huấn luyện trên **dữ liệu giao dịch và định danh thiết bị thực tế (không giả lập)** — đồng thời trực quan hóa kết quả trên bảng điều khiển **React + D3.js** và đề xuất hướng xử lý tuân thủ theo Luật Phòng, chống rửa tiền năm 2022.
+Xây dựng và đánh giá **mô hình học sâu lai hai tầng `Autoencoder + TabNet`**:
+* **Tầng 1 — Bottleneck Autoencoder (GPU):** học không giám sát chỉ trên giao dịch hợp lệ, lọc bỏ nhanh phần lưu lượng sạch và sinh thêm đặc trưng (sai số tái tạo, vector tiềm ẩn).
+* **Tầng 2 — TabNet chuyên biệt:** chỉ huấn luyện và suy luận trên vùng giao dịch nghi ngờ, cung cấp mặt nạ chú ý (Attention Masks) để giải thích quyết định.
+
+Thực nghiệm làm rõ **hiệu quả** và **hiệu suất** của mô hình lai qua 4 nhóm đối sánh: **Rule-Based**, **Tầng 1 chạy độc lập**, **mô hình 1 tầng (Random Forest, TabNet)** và **mô hình lai (IF + TabNet, AE + TabNet)**.
+
+Đầu ra AI là nhãn nhị phân (`0` Bình thường / `1` Bất thường). Backend FastAPI gắn **3 nhãn phụ** cho giao dịch Nhãn 1 và hiển thị trên Dashboard React + D3.js, hỗ trợ lập **Báo cáo giao dịch đáng ngờ (STR)** theo Luật Phòng, chống rửa tiền số 14/2022/QH15.
 
 ---
 
-## 4. Dữ liệu thực nghiệm — Bộ dữ liệu thực tế IEEE-CIS Fraud Detection
+## 4. Dữ liệu thực nghiệm
 
-Đề tài sử dụng **100% dữ liệu giao dịch trực tuyến thực tế** từ bộ dữ liệu chuẩn quốc tế **IEEE-CIS Fraud Detection** (do tập đoàn bảo mật thanh toán **Vesta Corporation** và **IEEE Computational Intelligence Society** công bố trên Kaggle), tuyệt đối không sử dụng dữ liệu giả lập tự sinh.
+### 4.1. Bộ dữ liệu
 
-### Quy mô và Phân chia dữ liệu (Chống rò rỉ theo thời gian)
+| Bộ dữ liệu | Quy mô | Test (30% cuối) | Tỷ lệ gian lận (Test) | Vai trò |
+| :--- | :---: | :---: | :---: | :--- |
+| **IEEE-CIS Fraud Detection** | 590.540 | 177.162 (6.125 gian lận) | 3,46% | **Dữ liệu chính:** giao dịch trực tuyến thực tế, có thông tin thiết bị/mạng và tái tạo được `UID` |
+| **ULB Credit Card** | 284.807 | 85.443 (108 gian lận) | 0,13% | Kiểm chứng trên dữ liệu mất cân bằng cực đoan |
+| **NeurIPS 2022 BAF (`Base`)** | 1.000.000 | 300.000 | ~1,3% | Kiểm chứng khi phân phối trôi dạt theo tháng |
 
-- **Tổng quy mô có nhãn:** **590.540 giao dịch trực tuyến thực tế** (trong đó có **20.663 giao dịch bất thường**, chiếm tỷ lệ **3,50%**) kết hợp cùng **144.233 bản ghi định danh thiết bị/mạng**, gồm **434 trường nguyên bản** nối qua khóa `TransactionID`.
-- **Chiến lược chia dữ liệu (Temporal Split 70/30 theo `TransactionDT`):**
-  - **Tập Huấn luyện (Train - 70% đầu):** `413.378` giao dịch (gồm `14.538` mẫu bất thường).
-  - **Tập Kiểm thử (Test - 30% cuối):** `177.162` giao dịch (gồm `6.125` mẫu bất thường).
+### 4.2. Giao thức chống rò rỉ dữ liệu
+* Chia theo thời gian: **59,5% Train → 10,5% Validation → 30% Test**. Tập Test giữ nguyên phân phối gốc.
+* `OrdinalEncoder`, `SimpleImputer`, `RobustScaler` và mã hóa tần suất chỉ `fit` trên Train.
+* Đặc trưng hành vi theo `UID` tại thời điểm $t$ chỉ dùng giao dịch quá khứ.
+* Mọi ngưỡng (lọc Tầng 1 và quyết định cuối) đều chọn trên Validation.
 
-### Cấu trúc các nhóm trường dữ liệu chính
+### 4.3. Nhóm đặc trưng (IEEE-CIS)
 
-| Nhóm dữ liệu | Trường đại diện trong IEEE-CIS | Mô tả nghiệp vụ |
+| Nhóm | Trường đại diện | Mô tả |
 | :--- | :--- | :--- |
-| **1. Định danh & Thời gian** | `TransactionID`, `TransactionDT`, `tx_hour` | Mã giao dịch duy nhất, dấu thời gian thực (giây) và khung giờ thực hiện giao dịch trong ngày |
-| **2. Tài khoản & Giao dịch** | `TransactionAmt`, `ProductCD`, `card1`–`card6`, `addr1`–`addr2`, `P_emaildomain`, `R_emaildomain` | Số tiền giao dịch, loại dịch vụ thanh toán, thông tin thẻ/tài khoản, mã vùng địa lý và tên miền email người gửi/nhận |
-| **3. Thiết bị & Mạng (Identity)** | `DeviceType`, `DeviceInfo`, `id_01`–`id_38` | Loại thiết bị (`mobile`/`desktop`), tên thiết bị/hệ điều hành, trình duyệt (`id_31`), điểm tín nhiệm thiết bị, điểm IP, Proxy ẩn danh và trạng thái phiên đăng nhập |
-| **4. Mật độ & Khoảng cách (Vesta)** | `C1`–`C14`, `D1`–`D15`, `M1`–`M9`, `V1`–`V339` | Tần suất liên kết thực thể, khoảng cách thời gian giữa các giao dịch trước đó và các đặc trưng hành vi tổng hợp |
-| **5. Đặc trưng cửa sổ trượt (`UID`)** | `UID`, `tx_time_diff`, `uid_tx_count`, `uid_unique_devices`, `amt_ratio_mean`, `uid_amt_std`, `amt_change_ratio` | Tái tạo định danh khách hàng (`UID = card1 + addr1`) để trích xuất khoảng cách giữa 2 yêu cầu liên tiếp, tổng tần suất giao dịch, số thiết bị khác nhau và tỷ lệ đột biến số tiền |
+| **Định danh & Thời gian** | `TransactionID`, `TransactionDT`, `tx_hour` | Mã giao dịch, dấu thời gian, khung giờ |
+| **Tài khoản & Giao dịch** | `TransactionAmt`, `ProductCD`, `card1`–`card6`, `addr1`–`addr2`, `P_emaildomain` | Số tiền, loại dịch vụ, thẻ, vùng địa lý, email |
+| **Thiết bị & Mạng** | `DeviceType`, `DeviceInfo`, `id_01`–`id_38` | Thiết bị, hệ điều hành, trình duyệt, IP/Proxy |
+| **Đặc trưng Vesta** | `C1`–`C14`, `D1`–`D15`, `M1`–`M9`, `V*` | Tần suất liên kết, khoảng cách thời gian |
+| **Hành vi nhân quả theo `UID`** | `uid_tx_count`, `tx_time_diff`, `uid_velocity_3tx`, `uid_device_changed`, `uid_cum_device_switches`, `amt_ratio_mean`, `uid_amt_std` | `UID = card1 + addr1`: tần suất, nhịp độ, đổi thiết bị, biến động số tiền |
+
+Các trường phân loại (`card1`, `addr1`, `DeviceInfo`, `id_31`, …) được đưa vào TabNet dưới dạng **Categorical Embeddings**.
 
 ---
 
 ## 5. Kiến trúc hệ thống
 
-### Luồng vận hành (MLOps)
+### 5.1. Luồng vận hành (MLOps)
 
 ```text
-[Kaggle / Google Colab GPU]           [Lưu trữ Model]             [DigitalOcean Server]
-            │                                │                              │
-Add Input: IEEE-CIS Dataset                  │                        Load trọng số model
-Nén RAM (~70%) & Trích xuất UID  ──────►  if_tier1.pkl     ──────►    FastAPI REST API
-Huấn luyện Tầng 1 + Tầng 2                xgb_tier2.pkl                     │
-Xuất bảng kết quả thực nghiệm             lstm_tier2.pt               React + D3.js
-                                                                        Dashboard
+[Local]                         [Kaggle Tesla T4 GPU]                 [DigitalOcean]
+kaggle_benchmark/       ───►    Temporal Split 59.5/10.5/30    ───►   FastAPI REST API
+  data_loader.py                Huấn luyện 7 cấu hình                 (2 tầng + 3 Sub-tags)
+  benchmark_engine.py           Xuất trọng số & kết quả                     │
+  build_kernels.py              ae_tier1.pt, tabnet_tier2.zip        React + D3.js Dashboard
 ```
 
-> **Lưu ý:** Kafka và Filebeat xuất hiện trong sơ đồ kiến trúc tổng thể của luận văn để thể hiện khả năng mở rộng theo thời gian thực (streaming) — không dựng trực tiếp trong phạm vi triển khai thử nghiệm.
-
-### Quy trình xử lý 2 tầng (Đối sánh với Rule-based và Mô hình 1 tầng)
+### 5.2. Quy trình xử lý 2 tầng
 
 ```text
-Dữ liệu Giao dịch & Định danh Thiết bị (IEEE-CIS)
+Giao dịch & Định danh thiết bị
         │
         ▼
-Trích xuất đặc trưng theo định danh khách hàng (UID)
-(tần suất giao dịch, khoảng cách yêu cầu, độ ổn định
- thiết bị/IP/Proxy, tỷ lệ biến động số tiền, chuỗi cửa sổ)
+Đặc trưng hành vi nhân quả (UID = card1 + addr1)
         │
         ▼
-┌─────────────────────────────────────────┐
-│  Tầng 1: Isolation Forest               │ ──── Rủi ro thấp ──► Bỏ qua mạng chuỗi LSTM
-│  (Lọc nhanh & chấm điểm ngoại lai;      │                      (Tiết kiệm chi phí tính toán)
-│   đối sánh trực tiếp với LOF)           │
-└─────────────────────────────────────────┘
-        │ Vượt ngưỡng nghi ngờ (High-Risk)
+┌──────────────────────────────────────────────┐
+│ Tầng 1: Bottleneck Autoencoder (GPU)         │ ── Điểm thấp (giao dịch sạch) ──► Cho qua
+│ Học trên giao dịch hợp lệ · Ngưỡng giữ ≥88%  │
+│ gian lận trên Validation                     │
+└──────────────────────────────────────────────┘
+        │ Nghi ngờ + [sai số tái tạo, vector tiềm ẩn]
         ▼
-┌─────────────────────────────────────────┐
-│  Tầng 2: Phân loại chi tiết             │ ──── Kết hợp chuỗi cửa sổ LSTM (seq_len=3)
-│  (LSTM + Softmax & Boosting kết hợp     │      + Điểm ngoại lai Tầng 1 (Carcillo et al.)
-│   điểm ngoại lai Tầng 1)                │
-└─────────────────────────────────────────┘
+┌──────────────────────────────────────────────┐
+│ Tầng 2: TabNet chuyên biệt vùng rủi ro       │ ── Nhãn 0/1 + Attention Masks
+└──────────────────────────────────────────────┘
+        │ Nhãn 1
+        ▼
+┌──────────────────────────────────────────────┐
+│ FastAPI: gắn Tag 1 Bot / Tag 2 ATO / Tag 3   │
+│ AML dựa trên đặc trưng kích hoạt             │
+└──────────────────────────────────────────────┘
         │
         ▼
-┌─────────────────────────────────────────┐
-│  Bảng điều khiển React + D3.js          │ ──── Trực quan hóa + Đề xuất xử lý tuân thủ STR
-└─────────────────────────────────────────┘
+   Dashboard React + D3.js (hỗ trợ lập STR)
 ```
 
-### Chi tiết các nhóm phương pháp thực nghiệm
+### 5.3. Các cấu hình đối sánh
 
-| Nhóm / Tầng | Mô hình | Vai trò trong thực nghiệm |
+| Nhóm | Cấu hình | Vai trò |
 | :--- | :--- | :--- |
-| **Baseline Quy tắc cứng** | **Rule-Based (`R1, R2, R3`)** | Đặt ngưỡng tĩnh trên khoảng cách yêu cầu & tần suất (`R1`), số lượng thiết bị trên cùng `UID` (`R2`) và đột biến số tiền (`R3`). |
-| **Mô hình 1 tầng (Đơn giản)** | **Logistic Regression, Decision Tree** | Mô hình học máy cơ bản dùng làm mốc tham chiếu tốc độ và độ chính xác. |
-| **Mô hình 1 tầng (Tổ hợp)** | **Random Forest, XGBoost** | Mô hình cây quyết định tổ hợp chạy độc lập trên toàn bộ tập dữ liệu bảng. |
-| **Tầng 1 (Lọc nhanh)** | **Isolation Forest** *(đối sánh **LOF**)* | Đánh giá nhanh mức độ ngoại lai với độ phức tạp tuyến tính, sàng lọc các luồng nghi ngờ cần phân tích chuỗi chuyên sâu. |
-| **Tầng 2 (Phân loại chuỗi)** | **LSTM + Softmax** *(cửa sổ `seq_len=3`)* | Học phụ thuộc chuỗi thời gian trên lịch sử giao dịch liên tiếp của từng `UID`, kết hợp cùng mô hình Boosting và điểm ngoại lai Tầng 1. |
+| **1. Baseline** | Rule-Based | Ngưỡng tĩnh trên tần suất, đổi thiết bị, đột biến số tiền |
+| **2. Tầng 1 độc lập** | Isolation Forest, Autoencoder | Kiểm tra bộ lọc không giám sát chạy riêng |
+| **3. Mô hình 1 tầng** | Random Forest, TabNet | Mô hình có giám sát chạy trên 100% lưu lượng |
+| **4. Mô hình lai** | IF + TabNet, **AE + TabNet** | Lọc ở Tầng 1, TabNet chuyên biệt ở Tầng 2 |
 
 ---
 
-## 6. Kết quả thực nghiệm trên dữ liệu thực tế IEEE-CIS
+## 6. Kết quả thực nghiệm
 
-Kết quả đánh giá khách quan trên **177.162 giao dịch kiểm thử** (gồm **6.125 giao dịch bất thường thực tế**, ngưỡng phân loại tối ưu trên tập Validation = `0.46`):
+> Chi tiết: [BENCHMARK_REPORT.md](results/benchmark/BENCHMARK_REPORT.md) · Số liệu gốc: [all_benchmarks_combined.csv](results/benchmark/all_benchmarks_combined.csv)
+>
+> `ms/yêu cầu` là thời gian suy luận theo lô trên toàn tập Test chia cho số giao dịch (Kaggle T4 GPU).
 
-| Mô hình / Cấu hình | Accuracy | Precision | Recall (Độ phủ) | F1-Score | AUC-ROC | FPR (Cảnh báo nhầm) | Thời gian (`ms/yêu cầu`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. Rule-Based (Baseline)** | 0,4897 | 0,0467 | 0,7087 | 0,0876 | 0,5953 | 0,5181 | 0,0000 |
-| **2. Isolation Forest (Tầng 1 độc lập)** | 0,9298 | 0,1327 | 0,1863 | 0,1550 | 0,7065 | 0,0436 | 0,0098 |
-| **3. Local Outlier Factor (LOF)** | 0,9188 | 0,0680 | 0,1061 | 0,0829 | 0,5269 | 0,0521 | 0,1833 |
-| **4. Logistic Regression** | 0,9378 | 0,1934 | 0,2519 | 0,2188 | 0,7809 | 0,0376 | 0,0001 |
-| **5. Decision Tree** | 0,9714 | 0,7196 | 0,2833 | 0,4065 | 0,8001 | 0,0040 | 0,0002 |
-| **6. Random Forest (1 tầng)** | 0,9731 | 0,8502 | 0,2705 | 0,4105 | 0,8900 | 0,0017 | 0,0065 |
-| **7. XGBoost (1 tầng - Độc lập)** | 0,9750 | 0,7208 | 0,4501 | 0,5542 | 0,9217 | 0,0062 | 0,0074 |
-| **8. LSTM Chuỗi cửa sổ (`seq_len=3`)** | 0,9596 | 0,4242 | 0,4736 | 0,4476 | 0,8657 | 0,0230 | 0,0032 |
-| **9. Kiến trúc 2 Tầng (Đề xuất)** | **0,9727** | **0,6471** | **0,4651** | **0,5412** | **0,9168** | **0,0091** | **0,0049** |
+### 6.1. IEEE-CIS (177.162 giao dịch Test, 6.125 gian lận)
 
-### Nhận xét chính từ kết quả thực nghiệm:
+| Cấu hình | Precision | Recall | **F1** | AUC-ROC | **PR-AUC** | **FPR** | Huấn luyện (s) | **ms/yêu cầu** | % lọc T1 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Rule-Based | 0,0398 | 0,8464 | 0,0761 | 0,5579 | 0,0390 | 73,05% | 0 | 0,000003 | – |
+| Isolation Forest (T1) | 0,1077 | 0,1806 | 0,1349 | 0,6222 | 0,0669 | 5,36% | 0,4 | 0,003132 | – |
+| Autoencoder (T1) | 0,2087 | 0,2764 | 0,2378 | 0,7365 | 0,1448 | 3,75% | 23,4 | 0,000205 | – |
+| Random Forest (1 tầng) | 0,5648 | 0,4235 | **0,4840** | **0,8901** | **0,4845** | 1,17% | 73,2 | 0,005913 | – |
+| TabNet (1 tầng) | 0,5192 | 0,4113 | 0,4590 | 0,8535 | 0,4260 | 1,36% | 97,4 | 0,008798 | – |
+| Lai: IF + TabNet | **0,5998** | 0,3336 | 0,4287 | 0,7614 | 0,3914 | **0,80%** | 52,1 | 0,009253 | 30,9% |
+| **Lai: AE + TabNet** | 0,5219 | 0,4144 | 0,4620 | 0,8201 | 0,4347 | 1,36% | 81,8 | 0,007729 | 30,5% |
 
-- **So với Quy tắc cứng (Rule-Based):** Rule-based bị cảnh báo nhầm tới **51,81% (`FPR = 0,5181`)** khiến `F1-Score` chỉ đạt `0,0876`. Kiến trúc 2 tầng giảm tỷ lệ cảnh báo nhầm xuống chỉ còn **0,91%** (giảm **57 lần** cảnh báo giả) và nâng `F1-Score` gấp **6,2 lần** (`0,5412`), `AUC-ROC` đạt `0,9168`.
-- **So sánh tại Tầng 1 (Isolation Forest vs LOF):** Isolation Forest đạt `AUC-ROC = 0,7065` (vượt xa `0,5269` của LOF) và thời gian xử lý nhanh gấp **18,7 lần** (`0,0098 ms` so với `0,1833 ms/yêu cầu`).
-- **Vai trò của chuỗi thời gian LSTM và Kiến trúc 2 tầng:** Mô hình `LSTM Chuỗi cửa sổ (seq_len=3)` đạt độ phủ cao nhất trong các mô hình học máy (`Recall = 47,36%`) và vượt qua cả Random Forest (`F1 = 0,4476` so với `0,4105`). Nhờ cơ chế lọc phân tầng chỉ kích hoạt LSTM cho nhóm giao dịch rủi ro cao từ Tầng 1, **Kiến trúc 2 tầng** đạt **độ phủ (`Recall = 46,51%`) cao hơn cả XGBoost 1 tầng (`45,01%`) lẫn Random Forest (`27,05%`)**, đồng thời **rút ngắn 33,8% thời gian xử lý** so với chạy XGBoost 1 tầng (`0,0049 ms` so với `0,0074 ms/yêu cầu`).
+### 6.2. ULB Credit Card (85.443 giao dịch Test, 108 gian lận)
+
+| Cấu hình | Precision | Recall | **F1** | AUC-ROC | **PR-AUC** | **FPR** | Huấn luyện (s) | **ms/yêu cầu** | % lọc T1 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Rule-Based | 0,0603 | **0,8148** | 0,1123 | 0,8994 | 0,0494 | 1,607% | 0 | 0,000006 | – |
+| Random Forest (1 tầng) | **0,9048** | 0,7037 | **0,7917** | **0,9741** | **0,8021** | **0,009%** | 71,0 | 0,002920 | – |
+| TabNet (1 tầng) | 0,7043 | 0,7500 | 0,7265 | 0,9658 | 0,7306 | 0,040% | 39,4 | 0,007522 | – |
+| Lai: IF + TabNet | 0,7015 | 0,4352 | 0,5371 | 0,9530 | 0,5877 | 0,023% | 8,6 | 0,005445 | 68,1% |
+| **Lai: AE + TabNet** | 0,7979 | 0,6944 | 0,7426 | 0,9545 | 0,7040 | 0,022% | 28,6 | 0,003030 | 66,2% |
+
+### 6.3. NeurIPS 2022 BAF (300.000 giao dịch Test, 3.985 gian lận — Trôi dạt theo tháng)
+
+| Cấu hình | Precision | Recall | **F1** | AUC-ROC | **PR-AUC** | **FPR** | Huấn luyện (s) | **ms/yêu cầu** | % lọc T1 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Rule-Based | 0,0369 | 0,1009 | 0,0540 | 0,5327 | 0,0157 | 3,55% | 0 | 0,000002 | – |
+| Random Forest (1 tầng) | 0,2624 | 0,1905 | 0,2207 | 0,8701 | 0,1591 | 0,72% | 179,8 | 0,005946 | – |
+| TabNet (1 tầng) | 0,2446 | 0,2223 | 0,2329 | **0,8781** | **0,1617** | 0,92% | 202,2 | 0,008458 | – |
+| **Lai: IF + TabNet** | 0,2294 | **0,2417** | **0,2354** | 0,8277 | 0,1582 | 1,09% | **73,4** | 0,010358 | 13,4% |
+| **Lai: AE + TabNet** | **0,2738** | 0,1583 | 0,2006 | 0,7598 | 0,1401 | **0,57%** | 150,5 | 0,008045 | 23,3% |
+
+### 6.4. Nhận xét chính
+
+**So với Rule-Based:** AE + TabNet giảm tỷ lệ cảnh báo nhầm từ **73,05% xuống 1,36%** trên IEEE-CIS (khoảng 54 lần) và tăng F1 khoảng **6 lần** (0,076 → 0,462).
+
+**So với TabNet chạy 1 tầng:**
+
+| | IEEE-CIS | ULB |
+| :--- | :--- | :--- |
+| F1 | 0,4590 → **0,4620** | 0,7265 → **0,7426** |
+| Precision | 0,5192 → **0,5219** | 0,7043 → **0,7979** |
+| Cảnh báo giả (FP) | 2.333 → **2.325** | 34 → **19** (−44%) |
+| Thời gian huấn luyện | **−16%** | **−27%** |
+| Độ trễ suy luận | **−12%** | **nhanh 2,48×** |
+| AUC-ROC | 0,854 → 0,820 | 0,966 → 0,955 |
+
+* Mô hình lai **nhanh hơn** TabNet 1 tầng ở cả huấn luyện và suy luận, và **chính xác hơn** ở F1 và Precision. Mức tăng tốc phụ thuộc phần lưu lượng được lọc (30% trên IEEE-CIS, 66% trên ULB).
+* AUC-ROC giảm vì giao dịch bị Tầng 1 loại được gán điểm thấp cố định; các chỉ số tại ngưỡng vận hành không bị ảnh hưởng.
+
+**Chọn Autoencoder cho Tầng 1:** nhanh hơn Isolation Forest khoảng **15 lần** và giữ lại nhiều gian lận hơn ở cùng mức lọc (88,3% so với 79,3% trên IEEE-CIS). IF + TabNet cho FPR thấp nhất (0,80%) nhưng Recall và F1 thấp hơn.
+
+**Đối chiếu với Random Forest:** Random Forest vẫn có F1 và PR-AUC cao nhất trên cả hai bộ dữ liệu. Đóng góp của mô hình lai là cải thiện hiệu quả và hiệu suất của **học sâu dạng bảng**, đồng thời giữ khả năng giải thích theo từng giao dịch qua mặt nạ chú ý.
+
+**Giải thích (Attention Masks):** TabNet trong mô hình lai sử dụng các đặc trưng hành vi (`uid_tx_count`, `uid_amt_std`, `tx_time_diff`, `DeviceType`) và đặc trưng từ Autoencoder (`ae_recon_mse`, `ae_latent_*`), làm cơ sở gắn 3 nhãn phụ.
 
 ---
 
-## 7. Hướng xử lý sau phát hiện
+## 7. Hướng xử lý sau phát hiện & Hỗ trợ tuân thủ STR
 
-| Mức độ & Nhóm dấu hiệu bất thường | Hành động đề xuất | Giải thích nghiệp vụ & Tuân thủ |
+| Nhãn phụ | Căn cứ đặc trưng | Hành động đề xuất |
 | :--- | :--- | :--- |
-| **Mức Trung bình — Bất thường tần suất ngắn hạn** | Giới hạn tốc độ yêu cầu (Rate Limiting) + Yêu cầu xác thực bổ sung (OTP) | Làm chậm kịch bản truy vấn tự động, tránh chặn nhầm khách hàng thật đang giao dịch. |
-| **Mức Cao — Bất thường Thiết bị & IP/Proxy (ATO)** | Vô hiệu hóa phiên xác thực + Tạm giữ giao dịch + Cảnh báo nhóm Bảo mật | Ngăn chặn kịp thời hành vi chiếm đoạt tài khoản chuyển tiền từ thiết bị lạ. |
-| **Mức Cao — Bất thường cấu trúc dòng tiền (Mule / Smurfing)** | Tạm khóa chiều ghi nợ + Chuyển hồ sơ cho nhóm Tuân thủ (Compliance) | Rà soát và lập Báo cáo giao dịch đáng ngờ (STR) gửi Ngân hàng Nhà nước theo Luật Phòng, chống rửa tiền số 14/2022/QH15. |
-| **Mức Nghiêm trọng — Đa dấu hiệu kết hợp** | Vô hiệu hóa phiên + Đóng băng tài khoản tạm thời + Báo cáo khẩn liên bộ phận | Xử lý khẩn cấp các vụ việc kết hợp cả xâm nhập trái phép và luân chuyển dòng tiền bất hợp pháp. |
+| **Tag 1 — Bot (Tần suất)** | `uid_tx_count`, `uid_velocity_3tx` tăng vọt; `tx_time_diff` cực ngắn | Rate Limiting + xác thực bổ sung (OTP) |
+| **Tag 2 — ATO** | `uid_device_changed = 1`, `uid_cum_device_switches` cao, trình duyệt/IP lạ | Vô hiệu hóa phiên + tạm giữ giao dịch + cảnh báo nhóm Bảo mật |
+| **Tag 3 — Dòng tiền đáng ngờ** | `amt_ratio_mean`, `amt_change_ratio`, `uid_amt_std` đột biến | Tạm khóa chiều ghi nợ + chuyển nhóm Tuân thủ lập **STR** theo Luật PCRT 14/2022/QH15 |
 
 ---
 
@@ -171,51 +205,49 @@ Kết quả đánh giá khách quan trên **177.162 giao dịch kiểm thử** (
 
 ```text
 payment-anomaly-detector/
+├── data/
+│   ├── raw/                            # Dữ liệu gốc (.gitignore)
+│   └── processed/                      # Dữ liệu đã xử lý (.gitignore)
 │
-├── data/                               # Dữ liệu IEEE-CIS Fraud Detection
-│   ├── raw/                            # train_transaction.csv, train_identity.csv (.gitignore)
-│   └── processed/                      # Dữ liệu đã tối ưu bộ nhớ & trích xuất chuỗi UID (.gitignore)
+├── kaggle_benchmark/                   # Pipeline thực nghiệm tự động trên Kaggle GPU
+│   ├── data_loader.py                  # Tiền xử lý & đặc trưng nhân quả chống rò rỉ
+│   ├── benchmark_engine.py             # 7 cấu hình: Rule, IF, AE, RF, TabNet, IF+TabNet, AE+TabNet
+│   ├── build_kernels.py                # Đóng gói Kaggle Kernels
+│   └── kernels/                        # Cấu hình `kaggle kernels push`
 │
-├── notebooks/                          # Kaggle / Google Colab Notebooks
-│   ├── 01_eda_and_memory_opt.ipynb     # Khám phá dữ liệu & tối ưu hóa RAM (~70%)
-│   ├── 02_feature_engineering.ipynb    # Tái tạo UID & trích xuất đặc trưng cửa sổ thời gian
-│   ├── 03_train_tier1_if_vs_lof.ipynb  # Huấn luyện và đối sánh Tầng 1 (Isolation Forest vs LOF)
-│   └── 04_train_tier2_cascade.ipynb    # Huấn luyện LSTM, XGBoost, RF & Đánh giá Kiến trúc 2 tầng
+├── results/benchmark/
+│   ├── BENCHMARK_REPORT.md             # Báo cáo phân tích
+│   ├── all_benchmarks_combined.csv     # Số liệu tổng hợp
+│   ├── ieee_cis/                       # Kết quả & Attention Masks
+│   ├── ulb_creditcard/
+│   └── neurips_baf/
 │
-├── ml/                                 # Học máy & Kết quả thực nghiệm
-│   ├── features.py                     # Pipeline trích xuất đặc trưng UID & chuỗi thời gian
-│   ├── isolation_forest.py             # Bộ lọc nhanh Tầng 1
-│   ├── lstm_model.py                   # Mô hình chuỗi PyTorch LSTM Tầng 2
-│   └── saved_models/                   # Trọng số mô hình xuất từ Kaggle (.gitignore)
-│       ├── if_tier1.pkl
-│       ├── xgb_tier2.pkl
-│       ├── lstm_tier2.pt
-│       └── experiment_results_final.csv
+├── notebooks/
+│   ├── 01_eda_and_memory_opt.ipynb
+│   ├── 02_feature_engineering.ipynb
+│   ├── 03_train_tier1_filter.ipynb     # Autoencoder & Isolation Forest
+│   └── 04_train_tier2_tabnet.ipynb     # TabNet & đối sánh
 │
-├── backend/                            # FastAPI Backend
-│   ├── main.py                         # Điểm khởi chạy dịch vụ REST API
-│   ├── routers/
-│   │   ├── predict.py                  # API dự đoán 2 tầng & đo thời gian suy luận
-│   │   └── logs.py                     # API truy vấn lịch sử giao dịch & cảnh báo
-│   ├── services/
-│   │   └── model_service.py            # Nạp và vận hành pipeline suy luận 2 tầng
+├── ml/
+│   ├── features.py
+│   ├── autoencoder_model.py            # Tầng 1
+│   ├── isolation_forest.py             # Tầng 1 (đối sánh)
+│   ├── tabnet_model.py                 # Tầng 2
+│   └── saved_models/                   # ae_tier1.pt, if_tier1.pkl, tabnet_tier2.zip (.gitignore)
+│
+├── backend/                            # FastAPI
+│   ├── main.py
+│   ├── routers/{predict.py, logs.py}
+│   ├── services/{model_service.py, tag_rules.py}
 │   └── requirements.txt
 │
-├── frontend/                           # React + D3.js Dashboard
-│   ├── src/
-│   │   ├── components/
-│   │   │   ├── Dashboard.jsx           # Trang giám sát chính
-│   │   │   ├── AnomalyChart.jsx        # Biểu đồ trực quan hóa D3.js
-│   │   │   ├── LogTable.jsx            # Bảng tra cứu giao dịch & thiết bị
-│   │   │   └── AlertPanel.jsx          # Bảng chi tiết cảnh báo & gợi ý xử lý STR
-│   │   └── App.jsx
+├── frontend/                           # React + D3.js
+│   ├── src/components/{Dashboard, AnomalyChart, LogTable, AlertPanel}.jsx
+│   ├── src/App.jsx
 │   └── package.json
 │
-├── docs/                               # Tài liệu nghiên cứu
-│   ├── architecture.png                # Sơ đồ kiến trúc hệ thống
-│   └── thesis/                         # Đề cương & Bản thảo luận văn
-│
-├── docker-compose.yml                  # Đóng gói toàn hệ thống
+├── docs/{architecture.png, thesis/}
+├── docker-compose.yml
 ├── .gitignore
 └── README.md
 ```
@@ -226,39 +258,39 @@ payment-anomaly-detector/
 
 | Tầng | Công nghệ |
 | :--- | :--- |
-| **Dữ liệu thực nghiệm** | Bộ dữ liệu thực tế **IEEE-CIS Fraud Detection** (`590.540` giao dịch, `434` trường) |
-| **Môi trường huấn luyện** | Kaggle Notebooks / Google Colab (GPU) |
-| **Tiền xử lý & Đặc trưng** | Python, Pandas, NumPy, Scikit-learn (`RobustScaler`, `SimpleImputer`) |
-| **Mô hình Tầng 1 (Lọc nhanh)** | Scikit-learn (`Isolation Forest`, đối sánh `Local Outlier Factor - LOF`) |
-| **Mô hình Tầng 2 & Đối sánh** | PyTorch (`LSTM + Softmax`), `XGBoost`, `Random Forest`, `Decision Tree`, `Logistic Regression` |
-| **API Backend** | FastAPI |
-| **Giao diện trực quan hóa** | React + D3.js |
-| **Đóng gói & Triển khai** | Docker Compose + DigitalOcean |
+| **Dữ liệu** | IEEE-CIS (chính), ULB Credit Card, NeurIPS 2022 BAF |
+| **Huấn luyện** | Kaggle Tesla T4 GPU + `kaggle` CLI |
+| **Tiền xử lý** | Python, Pandas, NumPy, Scikit-learn |
+| **Tầng 1** | PyTorch (Bottleneck Autoencoder); Scikit-learn (Isolation Forest — đối sánh) |
+| **Tầng 2** | `pytorch-tabnet` (TabNet + Categorical Embeddings + Attention Masks) |
+| **Đối sánh** | Rule-Based, Random Forest |
+| **Backend** | FastAPI (gắn 3 Sub-tags) |
+| **Giao diện** | React + D3.js |
+| **Triển khai** | Docker Compose + DigitalOcean |
 
 ---
 
 ## 10. Đóng góp chính
 
-1. **Thực nghiệm trên dữ liệu giao dịch và định danh thiết bị thực tế quy mô lớn:** Khai thác kết hợp 394 trường giao dịch và 41 trường thiết bị/IP của bộ dữ liệu **IEEE-CIS (590.540 bản ghi)**, tái tạo định danh `UID` và trích xuất đặc trưng cửa sổ thời gian để phát hiện đa kịch bản bất thường mà không dùng dữ liệu giả lập.
-2. **Thiết kế kiến trúc xử lý 2 tầng hiệu quả:** Kết hợp điểm ngoại lai từ **Isolation Forest (Tầng 1)** với mô hình chuỗi **LSTM (`seq_len=3`)** và **Boosting (Tầng 2)**, giúp đạt `AUC-ROC = 0,9168`, nâng độ phủ (`Recall = 46,51%`) cao hơn mô hình đơn tầng và giảm **33,8%** thời gian suy luận so với chạy XGBoost độc lập trên toàn bộ lưu lượng.
-3. **So sánh thực nghiệm có hệ thống ở 3 cấp:** Đối chiếu định lượng giữa **Rule-based baseline**, các mô hình đơn giản (**Logistic Regression, Decision Tree**), các mô hình tổ hợp (**Random Forest, XGBoost, LOF**) và **Kiến trúc 2 tầng** về cả hiệu năng phát hiện lẫn tốc độ xử lý (`ms/yêu cầu`).
-4. **Hỗ trợ ra quyết định và tuân thủ pháp lý:** Xây dựng bảng điều khiển **React + D3.js** kết nối **FastAPI** đóng gói bằng **Docker**, giải thích nguyên nhân cảnh báo và đề xuất hướng xử lý gắn với quy định báo cáo giao dịch đáng ngờ (STR) theo Luật Phòng, chống rửa tiền 2022.
+1. **Khoa học:** Đề xuất mô hình lai `Autoencoder + TabNet`, trong đó Autoencoder vừa lọc lưu lượng sạch vừa cung cấp đặc trưng tiềm ẩn cho TabNet chuyên biệt vùng rủi ro. Thực nghiệm cho thấy mô hình lai nhanh hơn TabNet 1 tầng (huấn luyện −16% đến −27%, suy luận −12% đến 2,48×) và có F1/Precision cao hơn, đồng thời giảm cảnh báo nhầm khoảng 54 lần so với Rule-Based trên IEEE-CIS.
+2. **Kỹ thuật:** Pipeline thực nghiệm tự động trên Kaggle GPU với giao thức chống rò rỉ theo thời gian; triển khai FastAPI + React/D3.js bằng Docker Compose.
+3. **Thực tiễn:** Dùng mặt nạ chú ý của TabNet kết hợp 3 nhãn phụ (Bot, ATO, Dòng tiền đáng ngờ) để giải thích từng cảnh báo, hỗ trợ lập **STR** theo Luật Phòng, chống rửa tiền 2022.
 
 ---
 
-## 11. Kế hoạch thực hiện (6 tháng: 10/2026 – 03/2027)
+## 11. Kế hoạch thực hiện (10/2026 – 03/2027)
 
-| Tháng | Nội dung công việc |
+| Tháng | Nội dung |
 | :---: | :--- |
-| **1 (10/2026)** | Nghiên cứu cơ sở lý thuyết, khảo sát công trình trong/ngoài nước, phân tích đa kịch bản bất thường và Luật Phòng, chống rửa tiền 2022 |
-| **2 (11/2026)** | Thu thập, tối ưu hóa bộ nhớ, tái tạo định danh `UID` và trích xuất đặc trưng cửa sổ thời gian trên bộ dữ liệu thực tế IEEE-CIS |
-| **3 (12/2026)** | Huấn luyện và tinh chỉnh kiến trúc 2 tầng (Isolation Forest, LSTM) cùng các mô hình đối sánh trên Kaggle/Colab GPU |
-| **4 (01/2027)** | Xây dựng dịch vụ FastAPI, bảng điều khiển React + D3.js và đóng gói Docker Compose trên DigitalOcean |
-| **5 (02/2027)** | Tổng hợp kết quả đánh giá 3 cấp, phân tích hiệu năng/thời gian xử lý và viết bản thảo các chương luận văn |
-| **6 (03/2027)** | Hoàn thiện cuốn luận văn, kiểm thử hệ thống demo và bảo vệ trước Hội đồng |
+| **1 (10/2026)** | Cơ sở lý thuyết (Autoencoder, Isolation Forest, TabNet, Random Forest), nghiệp vụ STR |
+| **2 (11/2026)** | Giao thức chia theo thời gian, tái tạo `UID`, trích xuất đặc trưng nhân quả |
+| **3 (12/2026)** | Huấn luyện và đối sánh 7 cấu hình trên 3 bộ dữ liệu (Kaggle GPU) |
+| **4 (01/2027)** | FastAPI (suy luận AE + TabNet, 3 Sub-tags), Dashboard React + D3.js, Docker Compose |
+| **5 (02/2027)** | Tổng hợp kết quả, viết bài báo và bản thảo luận văn |
+| **6 (03/2027)** | Hoàn thiện luận văn, kiểm thử demo, bảo vệ |
 
 ---
 
-*Học viên thực hiện: Nguyễn Huỳnh Thanh Triết (MSHV: 8480101250013)*  
-*Giảng viên hướng dẫn: TS. Huỳnh Đệ Thủ — TS. Phạm Công Thành*  
-*Chương trình: Thạc sĩ Khoa học Máy tính (Khóa 2025–2027) — Trường Đại học Quốc tế Sài Gòn (SIU)*
+* **Học viên thực hiện:** Nguyễn Huỳnh Thanh Triết (MSHV: 8480101250013)
+* **Giảng viên hướng dẫn:** TS. Huỳnh Đệ Thủ — TS. Phạm Công Thành
+* **Chương trình:** Thạc sĩ Khoa học Máy tính (Khóa 2025–2027) — Trường Đại học Tư thục Quốc tế Sài Gòn (SIU)

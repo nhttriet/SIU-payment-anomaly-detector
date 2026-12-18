@@ -1,5 +1,5 @@
 function LogTable() {
-  return <div>LogTable</div>;
+  return <div>Bảng tra cứu giao dịch & định danh thiết bị (IEEE-CIS)</div>;
 }
 
 export default LogTable;

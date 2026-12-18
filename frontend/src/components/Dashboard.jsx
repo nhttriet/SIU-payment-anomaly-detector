@@ -1,5 +1,15 @@
+import AnomalyChart from "./AnomalyChart";
+import LogTable from "./LogTable";
+import AlertPanel from "./AlertPanel";
+
 function Dashboard() {
-  return <div>Dashboard</div>;
+  return (
+    <section>
+      <AnomalyChart />
+      <LogTable />
+      <AlertPanel />
+    </section>
+  );
 }
 
 export default Dashboard;
