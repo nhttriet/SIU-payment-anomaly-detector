@@ -1,136 +1,110 @@
-# Báo Cáo Thực Nghiệm Mở (Kaggle GPU Benchmark Matrix)
-## Đề tài: Nghiên cứu mô hình học sâu kết hợp nhằm nâng cao hiệu quả phát hiện bất thường trong giao dịch thanh toán trực tuyến
+# Báo cáo thực nghiệm: Rule-Based vs Mô hình 1 tầng vs Mô hình lai 2 tầng
 
-* **Hạ tầng thực nghiệm:** Kaggle Nvidia Tesla T4 GPU (`CUDA`, 16 GB VRAM) — thực thi tự động qua `kaggle` CLI (`trietnguyen1`).
-* **Tổng quy mô đối sánh:** **3 bộ dữ liệu chuẩn quốc tế** $\times$ **15 cấu hình mô hình (4 nhóm)** = **45 kịch bản thực nghiệm** trên tổng cộng **1.875.347 giao dịch** (không sử dụng dữ liệu giả lập theo công thức để đảm bảo tính khách quan thực tiễn).
-* **Giao thức chống rò rỉ dữ liệu (Zero-Leakage Protocol):**
-  1. **Phân chia theo trình tự thời gian nghiêm ngặt (`Temporal Split`):** `59,5% Train` (đầu) $\rightarrow$ `10,5% Temporal Validation` (giữa) $\rightarrow$ `30,0% Test` (cuối, giữ nguyên phân phối gốc, tuyệt đối không chạm vào trong suốt quá trình huấn luyện và chọn ngưỡng).
-  2. **Đặc trưng cửa sổ trượt nhân quả (`Causal Expanding/Sliding Window`):** Mọi thống kê hành vi (`uid_tx_count`, `tx_time_diff`, `uid_velocity_3tx`, `amt_ratio_mean`, `uid_amt_std`, `uid_cum_device_switches`) tại thời điểm $t$ chỉ tính từ lịch sử quá khứ $t' \le t$ của cùng định danh. `OrdinalEncoder`, `SimpleImputer(median)` và `RobustScaler` chỉ `fit` trên tập `Train`.
-  3. **Hiệu chỉnh ngưỡng khách quan:** Ngưỡng lọc Tầng 1 ($\tau_1^*$) và ngưỡng phân loại Tầng 2 ($\tau_2^*$) đều được tối ưu hoàn toàn trên tập `Temporal Validation`.
-  4. **Đo độ trễ thực tế (`True End-to-End Inference Latency`):** Có `torch.cuda.synchronize()`, đo toàn bộ thời gian chạy Tầng 1 trên 100% tập `Test` cộng thời gian chạy Tầng 2 (`TabNet`) **chỉ trên tập con nghi ngờ** vượt qua Tầng 1.
+**Mục đích:** Làm rõ **hiệu quả** (độ chính xác, cảnh báo nhầm) và **hiệu suất** (thời gian huấn luyện, độ trễ suy luận) của mô hình học sâu lai so với quy tắc cứng và mô hình chạy một tầng.
+
+* **Hạ tầng:** Kaggle Nvidia Tesla T4 GPU, chạy tự động qua `kaggle` CLI.
+* **Dữ liệu:** IEEE-CIS (chính), ULB Credit Card và NeurIPS 2022 BAF (kiểm chứng). Không dùng dữ liệu giả lập.
+* **Giao thức chống rò rỉ:** chia theo thời gian `59,5% Train → 10,5% Validation → 30% Test`. Bộ mã hóa/chuẩn hóa chỉ `fit` trên Train; đặc trưng hành vi `UID` chỉ dùng lịch sử quá khứ; mọi ngưỡng ($\tau_1$ lọc Tầng 1, $\tau_2$ quyết định) chọn trên Validation.
+* **Đo độ trễ:** `ms/yêu cầu` = tổng thời gian suy luận theo lô trên toàn tập Test ÷ số giao dịch (có `torch.cuda.synchronize()`). Đây là **thông lượng quy đổi**, không phải độ trễ của một yêu cầu đơn lẻ trực tuyến. Với mô hình lai, thời gian gồm Tầng 1 chạy trên 100% Test + Tầng 2 chỉ chạy trên phần nghi ngờ.
 
 ---
 
-## 1. Tổng quan 3 Bộ dữ liệu Thực nghiệm trên Tập Kiểm thử (30% Cuối Theo Thời Gian)
+## 1. Bốn nhóm cấu hình đối sánh (7 cấu hình)
 
-| Bộ dữ liệu | Nguồn / Tính chất | Tổng mẫu chạy | Mẫu Test (30% cuối) | Mẫu Bất thường (Test) | Tỷ lệ Fraud (Test) | Có định danh chuỗi (`UID`)? | Có thông tin Thiết bị / Mạng? |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. IEEE-CIS Fraud Detection** | Vesta Corp (Giao dịch TMĐT thực tế) | 590.540 | 177.162 | 6.125 | **3,457%** | Có (`card1 + addr1`) | **Đầy đủ** (`DeviceInfo`, `id_01..38`, Browser/IP) |
-| **2. NeurIPS 2022 BAF (`Base`)** | Feedzai (*NeurIPS 2022*, Ngân hàng, có *Concept Drift* theo tháng) | 1.000.000 | 300.000 | 3.985 | **1,328%** | Cohort phiên/thiết bị | **Có** (`device_os`, `source`, `foreign_request`, `velocity`) |
-| **3. ULB Credit Card** | Đại học ULB Châu Âu (Thẻ tín dụng thực tế 48h, ẩn danh PCA) | 284.807 | 85.443 | 108 | **0,126%** | Không (`V1..V28` ẩn danh) | Không |
+| Nhóm | Cấu hình | Vai trò |
+| :--- | :--- | :--- |
+| **1. Baseline** | `01` Rule-Based | Ngưỡng tĩnh trên tần suất, đổi thiết bị, đột biến số tiền |
+| **2. Tầng 1 độc lập** (ablation) | `02` Isolation Forest, `03` Bottleneck Autoencoder (GPU) | Chứng minh bộ lọc không giám sát chạy riêng chưa đủ chính xác |
+| **3. Mô hình 1 tầng** | `04` Random Forest, `05` TabNet | Mô hình có giám sát chạy trên 100% lưu lượng |
+| **4. Mô hình lai 2 tầng** | `06` IF + TabNet, `07` **AE + TabNet** (đề xuất) | Tầng 1 lọc bỏ giao dịch sạch; TabNet chuyên biệt chỉ học và suy luận trên vùng rủi ro, nhận thêm điểm bất thường và vector tiềm ẩn từ Tầng 1 |
 
----
-
-## 2. Kết quả Thực nghiệm Chi tiết theo Từng Bộ Dữ Liệu (15 Cấu Hình)
-
-### 2.1. Bộ dữ liệu 1: IEEE-CIS Fraud Detection (`177.162` mẫu Test, `6.125` Fraud — Thực tế TMĐT & Thiết bị)
-
-| Mô hình / Cấu hình | Nhóm | Threshold (Val) | Precision | Recall | **F1-Score** | AUC-ROC | **PR-AUC** | **FPR** | Train (s) | **Latency (ms/req)** | % Lọc T1 | Recall T1 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `01. Rule-Based (Static)` | G1 | 0,5000 | 0,0398 | 0,8464 | 0,0761 | 0,5579 | 0,0390 | 0,7305 | 0,0 | 0,000003 | 0,0% | 1,0000 |
-| `02. Logistic Regression` | G1 | 0,8526 | 0,4537 | 0,3719 | 0,4088 | 0,8512 | 0,4037 | 0,0160 | 22,2 | 0,000404 | 0,0% | 1,0000 |
-| `03. Decision Tree` | G1 | 0,7277 | 0,5158 | 0,3528 | 0,4190 | 0,7985 | 0,3554 | 0,0119 | 10,7 | 0,000148 | 0,0% | 1,0000 |
-| `04. Random Forest` | G1 | 0,3930 | 0,5888 | 0,4173 | 0,4884 | 0,8873 | 0,4868 | 0,0104 | 67,8 | 0,008303 | 0,0% | 1,0000 |
-| **`05. XGBoost (1-Tier GPU)`** | G1 | 0,4868 | **0,6186** | 0,4346 | **0,5105** | **0,9070** | **0,5193** | 0,0096 | 6,2 | 0,001512 | 0,0% | 1,0000 |
-| `06. LightGBM (1-Tier)` | G1 | 0,2838 | 0,5172 | 0,4036 | 0,4534 | 0,8773 | 0,4447 | 0,0135 | 4,7 | 0,000805 | 0,0% | 1,0000 |
-| `07. CatBoost (1-Tier GPU)` | G1 | 0,4648 | 0,5425 | 0,4616 | 0,4988 | 0,8987 | 0,5061 | 0,0139 | 9,6 | 0,001563 | 0,0% | 1,0000 |
-| `08. Isolation Forest (T1)` | G2 | 0,5312 | 0,0986 | 0,2256 | 0,1373 | 0,6294 | 0,0743 | 0,0738 | 1,0 | 0,005689 | 0,0% | 1,0000 |
-| `09. LOF (T1)` | G2 | 0,0001 | 0,0229 | 0,0023 | 0,0042 | 0,6464 | 0,0794 | 0,0035 | 3,1 | 0,161816 | 0,0% | 1,0000 |
-| **`10. Deep Autoencoder (T1 GPU)`** | G2 | 0,1673 | 0,2109 | 0,2620 | **0,2337** | **0,7466** | **0,1472** | 0,0351 | 18,9 | **0,000249** | 0,0% | 1,0000 |
-| `11. Deep MLP (1-Tier GPU)` | G3 | 0,5836 | 0,5089 | 0,4160 | 0,4578 | 0,8741 | 0,4538 | 0,0144 | 28,5 | 0,000212 | 0,0% | 1,0000 |
-| **`12. TabNet Attentive DL (1-Tier GPU)`** | G3 | 0,7337 | 0,5632 | 0,3964 | **0,4653** | **0,8654** | **0,4519** | 0,0110 | 136,2 | 0,010045 | 0,0% | 1,0000 |
-| **`13. Two-Tier: IF + TabNet`** | G4 | 0,3014 | **0,5995** | 0,3734 | **0,4602** | 0,7872 | 0,4296 | **0,0089** | 137,2 | 0,011953 | 26,2% | 0,8400 |
-| **`14. Two-Tier: AE + TabNet (Full-GPU)`** | G4 | 0,3062 | **0,5799** | 0,3762 | **0,4563** | 0,7943 | 0,4232 | **0,0098** | 155,1 | **0,003906** | **61,0%** | 0,7277 |
-| `15. Two-Tier: IF + XGBoost (Tham chiếu)` | G4 | 0,1983 | 0,5405 | **0,4699** | **0,5027** | 0,8136 | 0,4878 | 0,0143 | 7,2 | 0,006949 | 26,2% | 0,8400 |
+Cơ chế chọn ngưỡng Tầng 1: lấy phân vị lọc cao nhất trên Validation mà vẫn giữ **≥ 88% giao dịch gian lận** đi tiếp sang Tầng 2.
 
 ---
 
-### 2.2. Bộ dữ liệu 2: NeurIPS 2022 Bank Account Fraud — `Base.csv` (`300.000` mẫu Test, `3.985` Fraud — Có *Temporal Drift*)
+## 2. Kết quả trên IEEE-CIS (dữ liệu chính)
 
-| Mô hình / Cấu hình | Nhóm | Threshold (Val) | Precision | Recall | **F1-Score** | AUC-ROC | **PR-AUC** | **FPR** | Train (s) | **Latency (ms/req)** | % Lọc T1 | Recall T1 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `01. Rule-Based (Static)` | G1 | 0,5000 | 0,0369 | 0,1009 | 0,0540 | 0,5327 | 0,0157 | 0,0355 | 0,0 | 0,000002 | 0,0% | 1,0000 |
-| `02. Logistic Regression` | G1 | 0,8710 | 0,2003 | 0,1854 | 0,1926 | 0,8624 | 0,1287 | 0,0100 | 12,1 | 0,000207 | 0,0% | 1,0000 |
-| `03. Decision Tree` | G1 | 0,5877 | 0,1278 | 0,1804 | 0,1496 | 0,6747 | 0,0690 | 0,0166 | 23,7 | 0,000129 | 0,0% | 1,0000 |
-| `04. Random Forest` | G1 | 0,2678 | 0,2411 | 0,2266 | 0,2336 | 0,8702 | 0,1621 | 0,0096 | 176,8 | 0,007406 | 0,0% | 1,0000 |
-| `05. XGBoost (1-Tier GPU)` | G1 | 0,4029 | 0,2435 | 0,2532 | 0,2482 | 0,8876 | 0,1758 | 0,0106 | 5,0 | 0,000707 | 0,0% | 1,0000 |
-| `06. LightGBM (1-Tier)` | G1 | 0,1111 | 0,1865 | 0,1551 | 0,1694 | 0,8503 | 0,1077 | 0,0091 | 4,1 | 0,000253 | 0,0% | 1,0000 |
-| **`07. CatBoost (1-Tier GPU)`** | G1 | 0,4731 | **0,2672** | 0,2535 | **0,2601** | **0,8903** | **0,1893** | 0,0094 | 6,8 | 0,000649 | 0,0% | 1,0000 |
-| `08. Isolation Forest (T1)` | G2 | 0,4521 | 0,0174 | 0,2715 | 0,0327 | 0,5705 | 0,0169 | 0,2065 | 1,0 | 0,005492 | 0,0% | 1,0000 |
-| `09. LOF (T1)` | G2 | 0,1444 | 0,0151 | 0,5573 | 0,0294 | 0,5364 | 0,0137 | 0,4894 | 1,1 | 0,049597 | 0,0% | 1,0000 |
-| `10. Deep Autoencoder (T1 GPU)` | G2 | 0,0692 | 0,0138 | 0,3453 | 0,0266 | 0,5166 | 0,0134 | 0,3318 | 28,5 | **0,000138** | 0,0% | 1,0000 |
-| `11. Deep MLP (1-Tier GPU)` | G3 | 0,5037 | 0,2396 | 0,1990 | 0,2174 | 0,8727 | 0,1566 | 0,0085 | 45,6 | 0,000119 | 0,0% | 1,0000 |
-| `12. TabNet Attentive DL (1-Tier GPU)` | G3 | 0,5210 | **0,2857** | 0,1699 | 0,2131 | 0,8727 | **0,1633** | **0,0057** | 195,4 | 0,007689 | 0,0% | 1,0000 |
-| **`13. Two-Tier: IF + TabNet`** | G4 | 0,1274 | 0,2613 | 0,1957 | **0,2238** *(+1,1% F1)* | 0,8425 | 0,1601 | 0,0074 | 196,4 | 0,012214 | 10,3% | 0,9385 |
-| **`14. Two-Tier: AE + TabNet (Full-GPU)`** | G4 | 0,0814 | 0,2103 | **0,2595** | **0,2323** *(+1,9% F1)* | 0,7956 | 0,1529 | 0,0131 | 223,9 | **0,006595** | 14,6% | 0,8780 |
-| **`15. Two-Tier: IF + XGBoost`** | G4 | 0,1236 | 0,2536 | 0,2457 | **0,2496** *(>1T XGB)* | 0,8540 | 0,1751 | 0,0097 | 6,1 | 0,006109 | 10,3% | 0,9385 |
+`177.162` giao dịch Test, `6.125` gian lận (3,46%).
 
-> **Phát hiện quan trọng trên NeurIPS 2022 BAF:** Khi xuất hiện *Concept Drift* theo thời gian thực giữa các tháng, **cả hai biến thể Học sâu 2 Tầng (`IF + TabNet` và `AE + TabNet`) đều vượt `F1-Score` của cả `1-Tier TabNet` lẫn `Deep MLP` và `LightGBM`!** Đặc biệt `AE + TabNet` đạt **F1 cao nhất toàn bộ nhóm Học sâu (`0,2323`, tăng `+1,92%` so với `TabNet` 1 tầng)** đồng thời rút ngắn `14,2%` thời gian suy luận (`0,0077 -> 0,0066 ms/req`).
-
----
-
-### 2.3. Bộ dữ liệu 3: ULB European Credit Card Fraud (`85.443` mẫu Test, `108` Fraud — Mất cân bằng cực đoan `0,126%`)
-
-| Mô hình / Cấu hình | Nhóm | Precision | Recall | **F1-Score** | AUC-ROC | **PR-AUC** | **FPR** | **Latency (ms/req)** | % Lọc T1 | Recall T1 |
+| Cấu hình | Precision | Recall | **F1** | AUC-ROC | **PR-AUC** | **FPR** | Huấn luyện (s) | **ms/yêu cầu** | % lọc T1 | Recall T1 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `01. Rule-Based (Static)` | G1 | 0,0603 | 0,8148 | 0,1123 | 0,8994 | 0,0494 | 0,016100 | 0,000006 | 0,0% | 1,0000 |
-| `04. Random Forest` | G1 | 0,9595 | 0,6574 | 0,7802 | **0,9851** | 0,8030 | 0,000035 | 0,003051 | 0,0% | 1,0000 |
-| `05. XGBoost (1-Tier GPU)` | G1 | 0,9070 | 0,7222 | 0,8041 | 0,9747 | 0,8076 | 0,000094 | 0,000689 | 0,0% | 1,0000 |
-| **`07. CatBoost (1-Tier GPU)`** | G1 | 0,9412 | 0,7407 | **0,8290** | 0,9751 | **0,8143** | 0,000059 | 0,000611 | 0,0% | 1,0000 |
-| `11. Deep MLP (1-Tier GPU)` | G3 | 0,8817 | **0,7593** | 0,8159 | 0,9788 | 0,8092 | 0,000129 | 0,000144 | 0,0% | 1,0000 |
-| `12. TabNet Attentive DL (1-Tier GPU)` | G3 | 0,7087 | 0,6759 | 0,6919 | 0,9495 | 0,6235 | 0,000352 | 0,007478 | 0,0% | 1,0000 |
-| **`13. Two-Tier: IF + TabNet`** | G4 | 0,7374 | 0,6759 | **0,7053** *(+1,3% F1)* | 0,9460 | 0,6082 | 0,000305 | 0,007755 | **68,2%** | **0,9722** |
-| **`14. Two-Tier: AE + TabNet (Full-GPU)`** | G4 | **0,7629** | **0,6852** | **0,7220** *(+3,0% F1)* | 0,9417 | 0,6160 | **0,000270** | **0,003057** *(-59% ms)* | **68,7%** | **0,9444** |
-| `15. Two-Tier: IF + XGBoost` | G4 | 0,9059 | 0,7130 | 0,7979 | 0,9566 | 0,8021 | 0,000094 | 0,005581 | **68,2%** | **0,9722** |
+| 01. Rule-Based | 0,0398 | 0,8464 | 0,0761 | 0,5579 | 0,0390 | 73,05% | 0 | 0,000003 | – | – |
+| 02. Isolation Forest (T1) | 0,1077 | 0,1806 | 0,1349 | 0,6222 | 0,0669 | 5,36% | 0,4 | 0,003132 | – | – |
+| 03. Autoencoder (T1, GPU) | 0,2087 | 0,2764 | 0,2378 | 0,7365 | 0,1448 | 3,75% | 23,4 | 0,000205 | – | – |
+| 04. Random Forest (1 tầng) | 0,5648 | 0,4235 | **0,4840** | **0,8901** | **0,4845** | 1,17% | 73,2 | 0,005913 | – | – |
+| 05. TabNet (1 tầng) | 0,5192 | 0,4113 | 0,4590 | 0,8535 | 0,4260 | 1,36% | 97,4 | 0,008798 | – | – |
+| 06. Lai: IF + TabNet | **0,5998** | 0,3336 | 0,4287 | 0,7614 | 0,3914 | **0,80%** | 52,1 | 0,009253 | 30,9% | 79,3% |
+| **07. Lai: AE + TabNet** | 0,5219 | 0,4144 | 0,4620 | 0,8201 | 0,4347 | 1,36% | 81,8 | 0,007729 | 30,5% | 88,3% |
 
 ---
 
-## 3. Phân tích Khả năng Giải thích Đặc trưng qua Mặt nạ Chú ý (TabNet Attention Masks)
+## 3. Kết quả trên ULB Credit Card (kiểm chứng, mất cân bằng cực đoan)
 
-Trích xuất trực tiếp từ `tabnet_clf.feature_importances_` (`entmax` sparse attention) trên 3 bộ dữ liệu cho thấy **các đặc trưng hành vi cửa sổ trượt nhân quả do đề tài thiết kế nằm ngay trong nhóm đặc trưng chi phối quyết định mạnh nhất**:
+`85.443` giao dịch Test, `108` gian lận (0,126%).
 
-* **Trên IEEE-CIS:** `C2` (9,90%), `C13` (9,20%), `V69` (7,67%), `V30` (6,84%), `C6` (6,79%), **`uid_tx_count` (6,50% — Top 6)**, **`tx_time_diff` (6,16% — Top 7)**, `card6` (4,57%), `C10` (3,90%), `TransactionAmt` (2,56%), `id_06` (1,58%).
-* **Trên NeurIPS 2022 BAF:** **`tx_time_diff` (17,84% — Top 1)**, **`device_os` (13,80% — Top 2)**, `prev_address_months_count` (12,63%), `housing_status` (11,00%), **`velocity_24h` (9,14% — Top 5)**, `keep_alive_session` (4,82%), **`uid_cum_device_switches` (2,03%)**.
-* **Trên ULB Credit Card:** `V14` (20,32%), **`rolling_tx_freq` (14,05% — Top 2)**, `V4` (8,97%), `V10` (7,58%), `V2` (7,16%), `V21` (4,98%), **`tx_hour` (4,73% — Top 7)**.
-
----
-
-## 4. Trả lời Trực diện 3 Câu hỏi Chiến lược để Chốt Bài báo Khoa học & Luận văn
-
-### Câu hỏi 1: Nên chọn bộ dữ liệu nào làm dữ liệu chính (và bộ nào làm dữ liệu kiểm chứng mở rộng)?
-
-1. **Bộ dữ liệu CHÍNH (Primary Dataset): `IEEE-CIS Fraud Detection` (590.540 giao dịch thực tế)**
-   * Đây là bộ dữ liệu thanh toán trực tuyến **100% thực tế** duy nhất có đầy đủ cả **thông tin giao dịch/thẻ/địa chỉ (`card1..6`, `addr1..2`, `TransactionAmt`)** lẫn **định danh thiết bị/mạng (`DeviceType`, `DeviceInfo`, trình duyệt `id_31`, IP/Proxy `id_01..38`)**. Nhờ đó mới tái tạo được chuỗi chủ thể `UID = card1 + addr1` và ánh xạ hợp lệ sang **cả 3 Sub-tags tuân thủ pháp lý** (*Tag 1: Bot/Frequency*, *Tag 2: Account Takeover - ATO*, *Tag 3: Dòng tiền đáng ngờ - STR* theo Luật Phòng, chống rửa tiền 14/2022/QH15).
-2. **Bộ dữ liệu KIỂM CHỨNG MỞ RỘNG (Secondary Cross-Domain Benchmarks): `NeurIPS 2022 Bank Account Fraud (1.000.000 bản ghi)` + `ULB Credit Card (284.807 giao dịch)`**
-   * **`NeurIPS 2022 BAF`** chứng minh khả năng chống **trôi dạt phân phối theo thời gian (*Temporal Concept Drift*)** trong môi trường ngân hàng hiện đại — nơi `AE + TabNet` và `IF + TabNet` vượt qua toàn bộ các mạng học sâu 1 tầng (`TabNet`, `MLP`) và `LightGBM`.
-   * **`ULB Credit Card`** đóng vai trò benchmark kinh điển với tỷ lệ mất cân bằng cực cao (`0,126%` trên tập Test) — nơi `AE + TabNet` vừa tăng `+3,01%` F1-Score, vừa cắt giảm `59,1%` thời gian suy luận.
+| Cấu hình | Precision | Recall | **F1** | AUC-ROC | **PR-AUC** | **FPR** | Huấn luyện (s) | **ms/yêu cầu** | % lọc T1 | Recall T1 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 01. Rule-Based | 0,0603 | **0,8148** | 0,1123 | 0,8994 | 0,0494 | 1,607% | 0 | 0,000006 | – | – |
+| 02. Isolation Forest (T1) | 0,1542 | 0,5926 | 0,2447 | 0,9646 | 0,1193 | 0,411% | 0,3 | 0,002835 | – | – |
+| 03. Autoencoder (T1, GPU) | 0,4412 | 0,1389 | 0,2113 | 0,9558 | 0,2368 | 0,022% | 14,0 | 0,000182 | – | – |
+| 04. Random Forest (1 tầng) | **0,9048** | 0,7037 | **0,7917** | **0,9741** | **0,8021** | **0,009%** | 71,0 | 0,002920 | – | – |
+| 05. TabNet (1 tầng) | 0,7043 | 0,7500 | 0,7265 | 0,9658 | 0,7306 | 0,040% | 39,4 | 0,007522 | – | – |
+| 06. Lai: IF + TabNet | 0,7015 | 0,4352 | 0,5371 | 0,9530 | 0,5877 | 0,023% | 8,6 | 0,005445 | 68,1% | 97,2% |
+| **07. Lai: AE + TabNet** | 0,7979 | 0,6944 | 0,7426 | 0,9545 | 0,7040 | 0,022% | 28,6 | 0,003030 | 66,2% | 97,2% |
 
 ---
 
-### Câu hỏi 2: Nên chốt kiến trúc / mô hình nào?
+## 4. Kết quả trên NeurIPS 2022 BAF (kiểm chứng, có trôi dạt theo tháng)
 
-Kiến trúc hiện đại, tinh gọn và thuyết phục nhất để chốt cho bài báo & luận văn là:
+`300.000` giao dịch Test, `3.985` gian lận (1,33%).
 
-> **Kiến trúc Học sâu Chú ý Bảng Kết hợp Hai Tầng (Full-GPU Two-Tier Attentive Deep Learning Cascade):**
-> * **Tầng 1 (Bộ lọc nhanh không giám sát): `Deep Bottleneck Autoencoder (AE)`** *(đối sánh trực tiếp với `Isolation Forest` và `LOF`)* huấn luyện chỉ trên giao dịch hợp lệ (`y = 0`).
-> * **Tầng 2 (Học sâu chú ý bảng & Giải thích nội tại): `TabNet` (*AAAI 2021*, `entmax` Sparse Feature Attention)** kết hợp bộ hiệu chỉnh xác suất trên tập Validation (*Validation-Calibrated Pareto Gating*).
+| Cấu hình | Precision | Recall | **F1** | AUC-ROC | **PR-AUC** | **FPR** | Huấn luyện (s) | **ms/yêu cầu** | % lọc T1 | Recall T1 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| 01. Rule-Based | 0,0369 | 0,1009 | 0,0540 | 0,5327 | 0,0157 | 3,55% | 0 | 0,000002 | – | – |
+| 02. Isolation Forest (T1) | 0,0213 | 0,2966 | 0,0397 | 0,5925 | 0,0209 | 18,36% | 0,4 | 0,003133 | – | – |
+| 03. Autoencoder (T1, GPU) | 0,0142 | **0,5997** | 0,0278 | 0,5199 | 0,0136 | 55,91% | 36,3 | 0,000163 | – | – |
+| 04. Random Forest (1 tầng) | 0,2624 | 0,1905 | 0,2207 | 0,8701 | 0,1591 | 0,72% | 179,8 | 0,005946 | – | – |
+| 05. TabNet (1 tầng) | 0,2446 | 0,2223 | 0,2329 | **0,8781** | **0,1617** | 0,92% | 202,2 | 0,008458 | – | – |
+| **06. Lai: IF + TabNet** | 0,2294 | 0,2417 | **0,2354** | 0,8277 | 0,1582 | 1,09% | **73,4** | 0,010358 | 13,4% | 92,5% |
+| **07. Lai: AE + TabNet** | **0,2738** | 0,1583 | 0,2006 | 0,7598 | 0,1401 | **0,57%** | 150,5 | 0,008045 | 23,3% | 80,6% |
 
-**Bằng chứng số liệu bảo vệ lựa chọn này:**
-1. **Phá vỡ nút thắt CPU–GPU ở Tầng 1 (`AE` so với `IF`):** `Isolation Forest` chạy trên CPU tốn `0,0053 – 0,0057 ms/req` (gây nghẽn khi đặt trước mạng GPU), trong khi **`Bottleneck Autoencoder (AE)` trên GPU chỉ tốn `0,00014 – 0,00025 ms/req` (nhanh hơn `Isolation Forest` từ 23 đến 40 lần!)**, đồng thời trên IEEE-CIS đạt `PR-AUC = 0,1472` (**cao gấp đôi `IF = 0,0743`**) và `AUC-ROC = 0,7466` (so với `IF = 0,6294`).
-2. **Rút ngắn ~60% độ trễ suy luận của `TabNet` mà vẫn cải thiện Precision / FPR / F1:**
-   * Trên **IEEE-CIS**: `AE + TabNet` lọc bỏ sớm **61,04%** giao dịch bình thường, kéo độ trễ `TabNet` từ `0,0100 ms` xuống **`0,0039 ms/req` (nhanh gấp 2,57 lần)**, tăng Precision từ `56,32%` lên `57,99%` và giảm FPR xuống `0,98%` (riêng `IF + TabNet` đạt **Precision `59,95%`** và **FPR thấp nhất toàn bảng `0,89%` — giảm 82 lần cảnh báo giả so với Rule-Based**).
-   * Trên **NeurIPS 2022 BAF** và **ULB Credit Card**: `AE + TabNet` đồng thời **vượt F1-Score của `1-Tier TabNet` (`+1,92%` trên NeurIPS BAF; `+3,01%` trên ULB)** VÀ **rút ngắn độ trễ (`-14,2%` đến `-59,1%`)**.
-3. **Giải thích nội tại (*Intrinsic Explainability*) vượt trội các mô hình hộp đen:** Khác với `MLP` hay các mô hình cây tổ hợp (`XGBoost`/`CatBoost`) phải tính SHAP hậu kiểm tốn kém, `TabNet` sinh trực tiếp mặt nạ chú ý thưa `entmax` (`M_explain`) cho từng giao dịch ngay trong lượt truyền thẳng, đáp ứng trực tiếp yêu cầu giải trình pháp lý khi lập báo cáo STR.
+> Trên tập dữ liệu có trôi dạt phân phối theo tháng, `TabNet` (kèm Categorical Embeddings) vượt `Random Forest` ở cả F1, AUC-ROC và PR-AUC; mô hình lai `IF + TabNet` đạt **F1 cao nhất toàn bảng (`0,2354`)** với thời gian huấn luyện nhanh gấp **2,76 lần** (`73,4 s` so với `202,2 s`), còn `AE + TabNet` đạt **Precision cao nhất (`27,38%`)** và **tỷ lệ cảnh báo nhầm thấp nhất (`0,57%`, giảm 38,8% số cảnh báo giả so với TabNet 1 tầng)**.
 
 ---
 
-### Câu hỏi 3: Với số liệu thực tế thu được, điểm mới (Novelty) mạnh nhất để nhấn mạnh trong bài báo là gì?
+## 5. Phân tích
 
-1. **Novelty 1 — Phát hiện nút thắt CPU–GPU ở Tầng lọc nhanh và Đề xuất cơ chế *Validation-Calibrated Pareto Gating* với GPU Bottleneck Autoencoder:**
-   Chứng minh thực nghiệm rằng bộ lọc cây không giám sát (`Isolation Forest` trên CPU) gây nghẽn cổ chai độ trễ (`~0,0057 ms/req`) khi ghép với `TabNet` trên GPU. Thay thế bằng **GPU Bottleneck Autoencoder** chỉ học trên giao dịch hợp lệ giúp tăng tốc tầng lọc **23–40 lần (`~0,0002 ms/req`)**, lọc bỏ **61%–69% lưu lượng sạch** và cắt giảm **~60% thời gian suy luận** của `TabNet`.
-2. **Novelty 2 — Hợp nhất Điểm Bất thường Tầng 1 với Học sâu Chú ý Bảng `TabNet` (`Score-Fused Two-Tier Attentive Cascade`):**
-   Kết hợp sai số tái tạo không giám sát từ Tầng 1 với logit phân loại có giám sát của `TabNet` thông qua bộ hiệu chỉnh xác suất trên tập Validation theo thời gian, giúp mô hình 2 tầng không chỉ nhanh hơn mà còn **nâng cao độ chính xác F1 và giảm cảnh báo nhầm (FPR)** ngay cả khi dữ liệu bị *Concept Drift* theo tháng (`NeurIPS 2022 BAF`).
-3. **Novelty 3 — Kỹ thuật Trích xuất Đặc trưng Cửa sổ Trượt Nhân quả Không Rò rỉ (`Causal Leak-Free UID Window`) được Kiểm chứng bằng `TabNet Attention Masks`:**
-   Loại bỏ hoàn toàn lỗi rò rỉ dữ liệu tương lai (*Future Data Leakage*) bằng phép trích xuất thống kê tích lũy nhân quả $O(N)$ theo `UID = card1 + addr1`. Mặt nạ chú ý `entmax` của `TabNet` độc lập xác nhận các đặc trưng nhân quả mới (`uid_tx_count`, `tx_time_diff`, `rolling_tx_freq`) lọt vào **Top 1 – Top 7** đặc trưng quan trọng nhất toàn mô hình.
-4. **Novelty 4 — Kiến trúc Tuân thủ Giải thích được "TabNet Attention + 3 Sub-tags STR":**
-   Ánh xạ trực tiếp kết quả phân loại nhị phân cùng mặt nạ chú ý đặc trưng của `TabNet` sang 3 nhóm hành vi pháp lý (*Bot*, *Account Takeover*, *AML/STR*) tại FastAPI, phục vụ tự động hóa quy trình lập Báo cáo giao dịch đáng ngờ theo Luật Phòng, chống rửa tiền 14/2022/QH15.
+### 5.1. Mô hình lai so với Rule-Based (hiệu quả)
+* Trên IEEE-CIS, AE + TabNet giảm tỷ lệ cảnh báo nhầm từ **73,05% xuống 1,36%** (khoảng 54 lần) và tăng F1 từ 0,076 lên **0,462** (khoảng 6 lần). Rule-Based chỉ đạt Recall cao nhờ chặn gần như mọi giao dịch.
+* Trên ULB, FPR giảm từ 1,607% xuống **0,022%** (73 lần), F1 tăng từ 0,112 lên **0,743**.
+
+### 5.2. Mô hình lai so với TabNet chạy 1 tầng
+| Chỉ số | IEEE-CIS: TabNet → AE + TabNet | ULB: TabNet → AE + TabNet |
+| :--- | :--- | :--- |
+| F1 | 0,4590 → **0,4620** (+0,003) | 0,7265 → **0,7426** (+0,016) |
+| Precision | 0,5192 → **0,5219** | 0,7043 → **0,7979** (+9,4 điểm) |
+| Recall | 0,4113 → **0,4144** | 0,7500 → 0,6944 (−5,6 điểm) |
+| PR-AUC | 0,4260 → **0,4347** | 0,7306 → 0,7040 |
+| AUC-ROC | 0,8535 → 0,8201 | 0,9658 → 0,9545 |
+| Số cảnh báo giả (FP) | 2.333 → **2.325** | 34 → **19** (−44%) |
+| Thời gian huấn luyện | 97,4 s → **81,8 s** (−16%) | 39,4 s → **28,6 s** (−27%) |
+| Độ trễ suy luận | 0,00880 → **0,00773 ms** (−12%) | 0,00752 → **0,00303 ms** (nhanh 2,48×) |
+
+* **Hiệu suất:** Mô hình lai luôn nhanh hơn TabNet 1 tầng ở cả huấn luyện lẫn suy luận, vì TabNet chỉ phải xử lý phần giao dịch nghi ngờ: khoảng 69,5% trên IEEE-CIS (lọc 30,5%) và 33,8% trên ULB (lọc 66,2%). Mức tăng tốc tỷ lệ với phần lưu lượng được lọc, nên trên ULB tăng tốc rõ hơn nhiều.
+* **Hiệu quả:** F1 và Precision tăng trên cả hai bộ dữ liệu; số cảnh báo giả giảm rõ trên ULB. Mức cải thiện F1 trên IEEE-CIS là nhỏ.
+* **AUC-ROC giảm** ở mô hình lai: giao dịch bị Tầng 1 loại được gán điểm thấp cố định, nên những ca gian lận bị Tầng 1 loại nhầm (11,7% trên IEEE-CIS) bị dồn xuống cuối bảng xếp hạng. Các chỉ số tại ngưỡng vận hành (Precision, F1, FPR) không bị ảnh hưởng bởi điều này, nhưng cần nêu rõ trong luận văn.
+
+### 5.3. Chọn bộ lọc Tầng 1: Autoencoder hay Isolation Forest
+* Autoencoder trên GPU nhanh hơn Isolation Forest khoảng **15 lần** (0,0002 so với 0,003 ms/yêu cầu) và có PR-AUC độc lập cao gấp đôi trên IEEE-CIS.
+* Ở cùng mức lọc ~30% trên IEEE-CIS, AE giữ lại **88,3%** gian lận, IF chỉ giữ **79,3%**. Vì vậy IF + TabNet có Precision và FPR tốt nhất bảng (0,80%) nhưng Recall và F1 thấp hơn, và còn chậm hơn TabNet 1 tầng do IF chạy trên CPU.
+* Autoencoder còn cung cấp vector tiềm ẩn và sai số tái tạo làm đặc trưng cho TabNet. Trên ULB, `ae_latent_3` và `ae_latent_4` lọt Top 6 mặt nạ chú ý của TabNet; trên IEEE-CIS, `ae_recon_mse` nằm trong Top 18.
+
+### 5.4. Đối chiếu với Random Forest
+* Random Forest vẫn đạt **F1, PR-AUC và AUC-ROC cao nhất** trên cả IEEE-CIS và ULB. Điều này phù hợp với các nghiên cứu cho thấy mô hình cây thường mạnh trên dữ liệu bảng.
+* Lợi thế của AE + TabNet so với Random Forest nằm ở **khả năng giải thích nội tại** (mặt nạ chú ý theo từng giao dịch, dùng trực tiếp cho 3 nhãn phụ STR) và độ trễ tương đương trên ULB (0,00303 so với 0,00292 ms). Trên IEEE-CIS, mô hình lai vẫn chậm hơn RF (0,00773 so với 0,00591 ms).
+* Luận văn nên trình bày trung thực: đóng góp của mô hình lai là **cải thiện hiệu suất và độ chính xác của học sâu dạng bảng (TabNet)** đồng thời giữ khả năng giải thích, chứ không khẳng định vượt Random Forest về độ chính xác.
+
+### 5.5. Mặt nạ chú ý TabNet (giải thích)
+* **IEEE-CIS (AE + TabNet):** `C14`, `C13`, `V29`, `V30`, `C6`, …, `DeviceType` (Top 10), `uid_tx_count` (Top 11), `uid_amt_std` (Top 13), `ae_recon_mse` (Top 18).
+* **ULB (AE + TabNet):** `V17`, `V3`, `Amount`, `ae_latent_3`, `V14`, `ae_latent_4`, …, `tx_hour`, `uid_amt_std`, `tx_time_diff`.
+* Các đặc trưng hành vi nhân quả (`uid_tx_count`, `uid_amt_std`, `tx_time_diff`) và đặc trưng từ Autoencoder đều được TabNet sử dụng, là cơ sở ánh xạ sang 3 nhãn phụ Bot / ATO / AML.

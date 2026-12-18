@@ -801,7 +801,7 @@ def run_full_benchmark_on_dataset(data: Any, output_dir: str = "/kaggle/working"
         batch_size=min(4096, max(512, len(X_tr_tab) // 10)),
         virtual_batch_size=512,
         num_workers=0,
-        drop_last=False,
+        drop_last=True,
         loss_fn=tabnet_loss_fn,
     )
     sync_cuda()
@@ -850,7 +850,7 @@ def run_full_benchmark_on_dataset(data: Any, output_dir: str = "/kaggle/working"
         batch_size=min(4096, max(512, len(X_tr_if_t2) // 10)),
         virtual_batch_size=512,
         num_workers=0,
-        drop_last=False,
+        drop_last=True,
         loss_fn=tabnet_loss_fn,
     )
     sync_cuda()
@@ -922,7 +922,7 @@ def run_full_benchmark_on_dataset(data: Any, output_dir: str = "/kaggle/working"
         batch_size=min(4096, max(512, len(X_tr_ae_t2) // 10)),
         virtual_batch_size=512,
         num_workers=0,
-        drop_last=False,
+        drop_last=True,
         loss_fn=tabnet_loss_fn,
     )
     sync_cuda()

@@ -1,85 +1,167 @@
 {
   "dataset": "neurips_baf",
-  "top_attention_features": [
+  "tabnet_1tier_top_attention": [
     [
-      "tx_time_diff",
-      0.17843049481349543
-    ],
-    [
-      "device_os",
-      0.1379610348893993
-    ],
-    [
-      "prev_address_months_count",
-      0.12626244948276508
-    ],
-    [
-      "housing_status",
-      0.11003888395903337
-    ],
-    [
-      "velocity_24h",
-      0.09143574243540589
-    ],
-    [
-      "income",
-      0.056459253072429966
-    ],
-    [
-      "has_other_cards",
-      0.04938776686811625
-    ],
-    [
-      "keep_alive_session",
-      0.04820093027495182
-    ],
-    [
-      "customer_age",
-      0.04026687057431676
-    ],
-    [
-      "source",
-      0.03305098990619066
-    ],
-    [
-      "uid_cum_device_switches",
-      0.020265632740534854
-    ],
-    [
-      "velocity_4w",
-      0.017737991344254904
-    ],
-    [
-      "uid_amt_std",
-      0.017201758655017964
+      "current_address_months_count",
+      0.1394297794289787
     ],
     [
       "payment_type",
-      0.012813100740789313
+      0.13249953038305945
     ],
     [
-      "uid_tx_count",
-      0.010971021317982669
+      "device_os",
+      0.10500522494709127
+    ],
+    [
+      "housing_status",
+      0.05471626476486308
     ],
     [
       "phone_home_valid",
-      0.009369008076750068
+      0.05277441926826989
     ],
     [
-      "bank_months_count",
-      0.008724083651303761
+      "has_other_cards",
+      0.04323165199444054
+    ],
+    [
+      "intended_balcon_amount",
+      0.04241186596073704
     ],
     [
       "name_email_similarity",
-      0.006678312088600703
-    ],
-    [
-      "email_is_free",
-      0.0048645860107333315
+      0.042191905921493356
     ],
     [
       "employment_status",
-      0.004561446371071188
+      0.038340809827737576
+    ],
+    [
+      "customer_age",
+      0.037676338108047575
+    ],
+    [
+      "housing_status_logfreq",
+      0.03068297773470104
+    ],
+    [
+      "uid_tx_count",
+      0.026498628521868937
+    ],
+    [
+      "income",
+      0.024805894337118703
+    ],
+    [
+      "device_os_logfreq",
+      0.024165514396097317
+    ],
+    [
+      "credit_risk_score",
+      0.02333470889827225
+    ],
+    [
+      "email_is_free",
+      0.02285660975647213
+    ],
+    [
+      "keep_alive_session",
+      0.02234039572309541
+    ],
+    [
+      "uid_cum_device_switches",
+      0.018017117714338927
+    ],
+    [
+      "date_of_birth_distinct_emails_4w",
+      0.017363731863952375
+    ],
+    [
+      "phone_mobile_valid",
+      0.01668267416460332
+    ]
+  ],
+  "hybrid_ae_tabnet_top_attention": [
+    [
+      "housing_status",
+      0.18506757507314872
+    ],
+    [
+      "current_address_months_count",
+      0.12706416520218689
+    ],
+    [
+      "has_other_cards",
+      0.06890569533233724
+    ],
+    [
+      "phone_mobile_valid",
+      0.06555861493462908
+    ],
+    [
+      "name_email_similarity",
+      0.056016946107490084
+    ],
+    [
+      "proposed_credit_limit",
+      0.045779177280118294
+    ],
+    [
+      "phone_home_valid",
+      0.0388376221396096
+    ],
+    [
+      "bank_branch_count_8w",
+      0.030339962849213576
+    ],
+    [
+      "housing_status_logfreq",
+      0.027873755775325096
+    ],
+    [
+      "device_distinct_emails_8w",
+      0.02600720392363174
+    ],
+    [
+      "intended_balcon_amount",
+      0.025897057699648934
+    ],
+    [
+      "ae_latent_2",
+      0.021853975449864425
+    ],
+    [
+      "credit_risk_score",
+      0.019651203779298826
+    ],
+    [
+      "keep_alive_session",
+      0.018912466577286725
+    ],
+    [
+      "email_is_free",
+      0.018232608030395146
+    ],
+    [
+      "uid_velocity_3tx",
+      0.017539267272981166
+    ],
+    [
+      "ae_latent_6",
+      0.017158204974181787
+    ],
+    [
+      "ae_latent_3",
+      0.016348687323437368
+    ],
+    [
+      "customer_age",
+      0.015288775498710015
+    ],
+    [
+      "zip_count_4w",
+      0.01241414063046895
     ]
   ]
 }
